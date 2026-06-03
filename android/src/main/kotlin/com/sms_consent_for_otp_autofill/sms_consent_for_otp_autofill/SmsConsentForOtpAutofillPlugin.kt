@@ -25,6 +25,7 @@ import android.os.Build
 class SmsConsentForOtpAutofillPlugin: FlutterPlugin, MethodCallHandler, ActivityAware {
   private lateinit var channel: MethodChannel
   private lateinit var mActivity: Activity
+  private var isReceiverRegistered: Boolean = false
 
   companion object {
     private const val CREDENTIAL_PICKER_REQUEST = 100
@@ -45,15 +46,34 @@ class SmsConsentForOtpAutofillPlugin: FlutterPlugin, MethodCallHandler, Activity
       "requestSms" -> {
         SmsRetriever.getClient(mActivity.applicationContext).startSmsUserConsent(call.argument<String>("senderPhoneNumber"))
 
-        val filter = IntentFilter(SmsRetriever.SMS_RETRIEVED_ACTION)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-          mActivity.registerReceiver(smsVerificationReceiver, filter, Context.RECEIVER_EXPORTED)
-        } else {
-          mActivity.registerReceiver(smsVerificationReceiver, filter)
+        // Avoid registering the receiver twice — Android throws if it's
+        // already registered, and a double-register leaks the prior listener.
+        if (!isReceiverRegistered) {
+          val filter = IntentFilter(SmsRetriever.SMS_RETRIEVED_ACTION)
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            mActivity.registerReceiver(smsVerificationReceiver, filter, Context.RECEIVER_EXPORTED)
+          } else {
+            mActivity.registerReceiver(smsVerificationReceiver, filter)
+          }
+          isReceiverRegistered = true
         }
         result.success(null)
       }
+      "cancelSmsRetriever" -> {
+        unregisterSmsReceiver()
+        result.success(null)
+      }
     }
+  }
+
+  private fun unregisterSmsReceiver() {
+    if (!isReceiverRegistered) return
+    try {
+      mActivity.unregisterReceiver(smsVerificationReceiver)
+    } catch (_: IllegalArgumentException) {
+      // Receiver was already removed by the system — safe to ignore.
+    }
+    isReceiverRegistered = false
   }
   override fun onDetachedFromEngine(@NonNull binding: FlutterPlugin.FlutterPluginBinding) {
     channel.setMethodCallHandler(null)
@@ -76,11 +96,11 @@ class SmsConsentForOtpAutofillPlugin: FlutterPlugin, MethodCallHandler, Activity
           if (resultCode == Activity.RESULT_OK && data != null) {
             channel
               .invokeMethod("receivedSms", parseOneTimeCode(data.getStringExtra(SmsRetriever.EXTRA_SMS_MESSAGE)))
-            mActivity.unregisterReceiver(smsVerificationReceiver)
+            unregisterSmsReceiver()
           } else {
             // Consent denied. User can type OTC manually.
             channel.invokeMethod("receivedSms", null)
-            mActivity.unregisterReceiver(smsVerificationReceiver)
+            unregisterSmsReceiver()
           }
           true
         }
@@ -93,7 +113,9 @@ class SmsConsentForOtpAutofillPlugin: FlutterPlugin, MethodCallHandler, Activity
 
   override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {}
 
-  override fun onDetachedFromActivity() {}
+  override fun onDetachedFromActivity() {
+    unregisterSmsReceiver()
+  }
 
   /// Construct a request for phone numbers and show the picker
   private fun requestHint() {

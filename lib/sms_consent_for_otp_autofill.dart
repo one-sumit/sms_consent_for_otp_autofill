@@ -37,13 +37,22 @@ class SmsConsentForOtpAutofill {
     });
   }
 
-  /// Clears last phone number, sms and their respective listeners.
+  /// Clears last phone number, sms and their respective listeners, and
+  /// unregisters the native SMS broadcast receiver so no further consent
+  /// dialog is shown for SMS arriving within the platform's 5-minute window.
   void dispose() {
     _selectedPhoneNumber = null;
     _receivedSms = null;
     _phoneNumberListener = null;
     _smsListener = null;
+    _channel.invokeMethod('cancelSmsRetriever');
   }
+
+  /// Cancel an active SMS User Consent listener without touching the Dart-side
+  /// listeners. Useful when handing control to another SDK that has its own
+  /// OTP flow.
+  static Future<void> cancelSmsRetriever() async =>
+      await _channel.invokeMethod('cancelSmsRetriever');
 
   /// Updates Phone number listener
   void updatePhoneNumberListener(Function listener) =>
